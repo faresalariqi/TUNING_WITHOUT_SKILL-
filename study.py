@@ -26,8 +26,12 @@ from sklearn.model_selection import ParameterSampler, TimeSeriesSplit, KFold
 from sklearn.metrics import accuracy_score, balanced_accuracy_score, matthews_corrcoef
 from sklearn.base import clone
 from xgboost import XGBClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.tree import DecisionTreeClassifier
 
 warnings.filterwarnings("ignore")
+
+DROP_FEATURES = []
 
 UNIVERSE = {
     "AAPL": "Equity", "MSFT": "Equity", "NVDA": "Equity", "AMZN": "Equity",
@@ -144,6 +148,11 @@ def model_zoo(seed):
                  "learning_rate": [0.005, 0.01, 0.03, 0.1], "subsample": [0.6, 0.8, 1.0],
                  "colsample_bytree": [0.6, 0.8, 1.0], "min_child_weight": [1, 5, 10],
                  "reg_lambda": [1, 10, 50]}),
+        "LR": (Pipeline([("sc", StandardScaler()), ("m", LogisticRegression(max_iter=2000))]),
+               {"m__C": [1e-4, 1e-3, 1e-2, 0.1, 1.0, 10.0], "m__class_weight": [None, "balanced"]}),
+        "DT": (DecisionTreeClassifier(random_state=seed),
+               {"max_depth": [1, 2, 3, 5, 8, None], "min_samples_leaf": [1, 5, 10, 20, 50],
+                "criterion": ["gini", "entropy"]}),
         "ANN": (Pipeline([("sc", StandardScaler()),
                           ("m", MLPClassifier(random_state=seed, max_iter=300, early_stopping=False))]),
                 {"m__hidden_layer_sizes": [(16,), (32,), (64,), (32, 16), (64, 32)],
@@ -182,11 +191,11 @@ def tune(est, space, X, y, n_iter, inner_splits, gap, seed, with_default):
     n_failed_fits = int(sum(f for _, f in res))
     return model, bp, float(scores[best]), default_score, n_failed_cands, n_failed_fits, (with_default and best == 0)
 
-def walk_forward(X, y, r, init_train, test_len, gap, n_iter, inner_splits, models, seed, with_default):
+def walk_forward(X, y, r, init_train, test_len, gap, n_iter, inner_splits, models, seed, with_default, window=None, tune_models=True):
     n = len(X); zoo = model_zoo(seed); preds = []; chosen = []
     a = init_train; fold = 0
     while a + gap < n:
-        te = np.arange(a + gap, min(a + gap + test_len, n)); tr = np.arange(0, a)
+        te = np.arange(a + gap, min(a + gap + test_len, n)); tr = np.arange(max(0, a - window) if window else 0, a)
         Xtr, ytr = X.iloc[tr], y.iloc[tr]; Xte, yte = X.iloc[te], y.iloc[te]
         base = pd.DataFrame(dict(date=X.index[te], y=yte.values, r=r.iloc[te].values, fold=fold))
         base["pred_AlwaysUp"] = 1
@@ -196,6 +205,9 @@ def walk_forward(X, y, r, init_train, test_len, gap, n_iter, inner_splits, model
             est, space = zoo[m]
             d = clone(est).fit(Xtr, ytr)
             base[f"pred_{m}_def"] = d.predict(Xte); base[f"prob_{m}_def"] = d.predict_proba(Xte)[:, 1]
+            if not tune_models:
+                base[f"pred_{m}_tuned"] = base[f"pred_{m}_def"]; base[f"prob_{m}_tuned"] = base[f"prob_{m}_def"]
+                continue
             t, bp, bs, ds, nfc, nff, picked_def = tune(est, space, Xtr, ytr, n_iter, inner_splits, gap, seed, with_default)
             base[f"pred_{m}_tuned"] = t.predict(Xte); base[f"prob_{m}_tuned"] = t.predict_proba(Xte)[:, 1]
             chosen.append(dict(fold=fold, model=m, n_train=len(tr), inner_bacc=bs, default_inner_bacc=ds,
@@ -212,6 +224,8 @@ def eval_window(df, end, years, start=None):
     lo = pd.Timestamp(start) if start else end - pd.Timedelta(days=int(365.25 * years))
     df = df[(df.index >= lo - pd.Timedelta(days=60 if not start else 0)) & (df.index <= end)]
     X, y, r = make_features(df)
+    if DROP_FEATURES:
+        X = X.drop(columns=[c for c in DROP_FEATURES if c in X.columns])
     keep = X.index >= lo
     return X[keep], y[keep], r[keep], df
 
@@ -221,8 +235,11 @@ def _run_asset(job):
     X, y, r, _ = eval_window(df, a["end"], a["years"], a.get("start"))
     if len(X) < a["init_train"] + a["test_len"] + a["gap"] + 20:
         return t, None, None, dict(asset=t, skipped=True, n_obs=len(X))
+    global DROP_FEATURES
+    DROP_FEATURES = a.get("drop_features", [])
+    X, y, r, _ = eval_window(df, a["end"], a["years"], a.get("start"))
     pr, ch = walk_forward(X, y, r, a["init_train"], a["test_len"], a["gap"], a["n_iter"], a["inner_splits"],
-                          a["models"], a["seed"], a["with_default"])
+                          a["models"], a["seed"], a["with_default"], a.get("window"), a.get("tune", True))
     pr.insert(0, "asset", t); ch.insert(0, "asset", t)
     rf = RandomForestClassifier(n_estimators=300, max_depth=5, min_samples_leaf=10, random_state=a["seed"], n_jobs=1)
     rf.fit(X.iloc[:a["init_train"]], y.iloc[:a["init_train"]])
@@ -238,7 +255,8 @@ def cmd_run(a):
     data = synthetic(a.tickers.split(","), n=a.syn_n) if a.synthetic else load_dir(a.data_dir, a.tickers.split(","))
     cfg = dict(end=a.end, years=a.years, start=a.start, init_train=a.init_train, test_len=a.test_len, gap=a.gap,
                n_iter=a.n_iter, inner_splits=a.inner_splits, models=a.models.split(","), seed=a.seed,
-               with_default=a.with_default)
+               with_default=a.with_default, window=a.window, tune=not a.no_tune,
+               drop_features=[f for f in a.drop_features.split(",") if f])
     json.dump(dict(cfg, data_dir=a.data_dir, synthetic=a.synthetic), open(os.path.join(a.out, "config.json"), "w"), indent=1)
     jobs = [(t, df, cfg) for t, df in data.items()]
     with Pool(a.procs) as pool:
@@ -365,6 +383,9 @@ if __name__ == "__main__":
     ap.add_argument("--inner-splits", type=int, default=3); ap.add_argument("--models", default="KNN,RF,GBM,ANN")
     ap.add_argument("--seed", type=int, default=42); ap.add_argument("--with-default", action="store_true")
     ap.add_argument("--procs", type=int, default=2)
+    ap.add_argument("--window", type=int, default=None, help="rolling training window (rows); default expanding")
+    ap.add_argument("--no-tune", action="store_true", help="default models only")
+    ap.add_argument("--drop-features", default="", help="comma-separated features to exclude")
     a = ap.parse_args()
     {"run": cmd_run, "leaky": cmd_leaky, "stationarity": cmd_stationarity, "overlap": cmd_overlap}[a.mode](a)
 

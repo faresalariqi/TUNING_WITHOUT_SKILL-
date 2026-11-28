@@ -66,6 +66,39 @@ def fig_extended():
     fig.legend(h, l, ncol=5, frameon=False, loc="lower center", fontsize=10, bbox_to_anchor=(0.5, 0.0))
     fig.tight_layout(rect=(0, 0.08, 1, 1)); fig.savefig(f"{OUT}/fig6_extended.png", dpi=300); plt.close(fig)
 
+
+GROUPS = {"Return memory": ["ret_l1", "ret_l2", "ret_l3", "ret_l5", "retmean_5", "retmean_10", "retmean_20"],
+          "Volatility": ["vol_5", "vol_10", "vol_20", "volratio_5_20", "volratio_10_20", "atr14_pct"],
+          "Oscillators": ["rsi14", "macd_hist", "bb_pctb", "stoch_k"], "Trend distance": ["dist_sma20", "dist_sma50"],
+          "Candle geometry": ["hl_range", "oc_body", "upper_shadow", "lower_shadow", "gap"], "Volume": ["dlogvol", "relvol_20"]}
+GCOL = {"Return memory": "#0173b2", "Volatility": "#d55e00", "Oscillators": "#029e73", "Trend distance": "#cc78bc",
+        "Candle geometry": "#ca9161", "Volume": "#56b4e9"}
+LAB = {"ret_l1": "r(t−1)", "ret_l2": "r(t−2)", "ret_l3": "r(t−3)", "ret_l5": "r(t−5)", "retmean_5": "mean r, 5d",
+       "retmean_10": "mean r, 10d", "retmean_20": "mean r, 20d", "vol_5": "σ5", "vol_10": "σ10", "vol_20": "σ20",
+       "volratio_5_20": "σ5/σ20", "volratio_10_20": "σ10/σ20", "atr14_pct": "ATR/Close", "rsi14": "RSI", "macd_hist": "MACD hist.",
+       "bb_pctb": "Bollinger %B", "stoch_k": "Stoch. %K", "dist_sma20": "Close/SMA20", "dist_sma50": "Close/SMA50",
+       "hl_range": "High−Low range", "oc_body": "Candle body", "upper_shadow": "Upper shadow", "lower_shadow": "Lower shadow",
+       "gap": "Overnight gap", "dlogvol": "Δ log volume", "relvol_20": "Relative volume"}
+
+def fig_permimp():
+    R = pd.read_csv("/home/claude/r2/r2stats/permimp_summary.csv").sort_values("mean_pi_pp")
+    g = {f: k for k, v in GROUPS.items() for f in v}
+    fig, ax = plt.subplots(figsize=(9.5, 7.2), dpi=150)
+    y = np.arange(len(R))
+    for i, (_, r) in enumerate(R.iterrows()):
+        c = GCOL[g[r.feature]]
+        ax.plot([r.lo, r.hi], [i, i], color=c, lw=2.2)
+        ax.plot(r.mean_pi_pp, i, "o", color=c, ms=7)
+    ax.axvline(0, color="#444", ls=":", lw=1.3)
+    ax.set_yticks(y); ax.set_yticklabels([LAB[f] for f in R.feature], fontsize=10)
+    ax.set_xlabel("Out-of-sample permutation importance: drop in balanced accuracy (pp), mean over 19 assets, 95% CI")
+    ax.grid(axis="x", color="#e3e3e3"); ax.grid(axis="y", visible=False)
+    from matplotlib.lines import Line2D
+    ax.legend(handles=[Line2D([], [], color=v, marker="o", lw=2, label=k) for k, v in GCOL.items()], frameon=False,
+              fontsize=9.5, loc="lower right")
+    fig.tight_layout(); fig.savefig(f"{OUT}/fig_permimp.png", dpi=300); plt.close(fig)
+
+
 if __name__ == "__main__":
     import os; os.makedirs(OUT, exist_ok=True)
     for f in sys.argv[1:]: globals()[f]()

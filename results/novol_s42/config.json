@@ -1,0 +1,31 @@
+{
+ "end": "2026-10-12",
+ "years": 3.0,
+ "start": null,
+ "init_train": 252,
+ "test_len": 63,
+ "gap": 5,
+ "n_iter": 12,
+ "inner_splits": 3,
+ "models": [
+  "KNN",
+  "RF",
+  "GBM",
+  "ANN"
+ ],
+ "seed": 42,
+ "with_default": false,
+ "window": null,
+ "tune": true,
+ "drop_features": [
+  "vol_20",
+  "vol_10",
+  "vol_5",
+  "atr14_pct",
+  "hl_range",
+  "upper_shadow",
+  "lower_shadow"
+ ],
+ "data_dir": "/home/claude/r2/data/repro",
+ "synthetic": false
+}

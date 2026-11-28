@@ -34,7 +34,7 @@ def summarise(run, label, cands):
 
 rows = []
 for run, lab, c in [('repro_s42', 'Seed 42 (re-run)', 12), ('seed_1', 'Seed 1', 12), ('seed_2', 'Seed 2', 12),
-                    ('seed_3', 'Seed 3', 12), ('seed_4', 'Seed 4', 12), ('budget48_def', '48 candidates + default', 49)]:
+                    ('seed_3', 'Seed 3', 12), ('seed_4', 'Seed 4', 12), ('budget48_def', '48 candidates + default', 49), ('novol_s42', 'Without 7 persistent features', 12)]:
     if os.path.exists(f'{R}/{run}/predictions.csv'):
         rows.append(summarise(run, lab, c))
 T = pd.DataFrame(rows)
